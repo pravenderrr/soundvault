@@ -1,0 +1,6 @@
+{
+  "name": "SoundVault",
+  "description": "High-contrast music manager, concurrent download queue, metadata tagger, and offline Media3 audio player with encrypted dynamic settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
