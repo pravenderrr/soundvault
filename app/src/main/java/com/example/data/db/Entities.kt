@@ -91,6 +91,10 @@ data class LocalAudioItemEntity(
     val bitrateKbps: Int,
     val lyricsLrc: String,
     val chaptersJson: String,
+    val lyricsUri: String = "",
+    val folderUri: String = "",
+    val playlistName: String = "",
+    val isAlbumTrack: Boolean = false,
     val addedAt: Long = System.currentTimeMillis()
 )
 

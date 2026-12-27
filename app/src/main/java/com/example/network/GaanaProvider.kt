@@ -1,6 +1,7 @@
 package com.example.network
 
 import com.example.core.AppDefaults
+import com.example.core.ArtworkUrlUpgrader
 import com.example.core.ErrorCategory
 import com.example.core.ProviderType
 import com.example.core.SettingsRepository
@@ -67,11 +68,13 @@ class GaanaProvider(
 
         val tracksArr = root.optJSONArray("tracks") ?: JSONArray()
         val albumObj = root.optJSONObject("album")
+        val playlistObj = root.optJSONObject("playlist")
         val title = albumObj?.optString("title").orEmpty()
-            .ifBlank { root.optJSONObject("playlist")?.optString("title").orEmpty() }
+            .ifBlank { playlistObj?.optString("title").orEmpty() }
             .ifBlank { "Gaana Collection" }
-        val cover = albumObj?.optString("artwork_large").orEmpty()
-            .ifBlank { root.optString("custom_artworks") }
+        val cover = extractGaanaObjArtwork(albumObj)
+            .ifBlank { extractGaanaObjArtwork(playlistObj) }
+            .ifBlank { ArtworkUrlUpgrader.extractGaanaCustomArtwork(root) }
 
         val tracks = buildList {
             for (i in 0 until tracksArr.length()) {
@@ -109,7 +112,7 @@ class GaanaProvider(
                         durationSec = t.optInt("duration", 0).coerceAtLeast(0),
                         platform = ProviderType.GAANA,
                         sourceUrl = rawUrl,
-                        coverUrl = t.optString("artwork_large").ifBlank { cover },
+                        coverUrl = extractGaanaObjArtwork(t).ifBlank { cover },
                         matchScore = 0
                     )
                 )
@@ -129,5 +132,14 @@ class GaanaProvider(
             tracks = tracks,
             isPlaylist = type == "playlistDetail"
         )
+    }
+
+    private fun extractGaanaObjArtwork(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val raw = listOf("artwork_web", "artwork_large", "artwork")
+            .map { obj.optString(it).trim() }
+            .firstOrNull { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            .orEmpty()
+        return ArtworkUrlUpgrader.upgradeGaana(raw)
     }
 }

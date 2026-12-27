@@ -10,10 +10,17 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+app/build/
+.build-outputs/
 /captures
 .externalNativeBuild
 .cxx
 local.properties
 .env
+.env.local
+*.jks
+*.keystore
 debug.keystore
+debug.keystore.base64
+google-services.json
 .android-preview/

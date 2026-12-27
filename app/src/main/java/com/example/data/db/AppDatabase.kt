@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Database(
@@ -13,8 +15,8 @@ import kotlinx.coroutines.flow.Flow
         SyncedPlaylistEntity::class,
         LocalAudioItemEntity::class
     ],
-    version = 1,
-    exportSchema = false
+    version = 2,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
@@ -23,6 +25,15 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun localAudioDao(): LocalAudioDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_audio_items ADD COLUMN lyricsUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio_items ADD COLUMN folderUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio_items ADD COLUMN playlistName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio_items ADD COLUMN isAlbumTrack INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -32,7 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "soundvault.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }
@@ -47,6 +58,12 @@ class MusicRepository(private val db: AppDatabase) {
     suspend fun recordHistory(record: HistoryRecordEntity) = db.historyDao().upsert(record)
     suspend fun updateHistoryFolderUri(link: String, folderUri: String) =
         db.historyDao().updateFolderUri(link, folderUri)
+    suspend fun updateHistoryFolderUriForItemOrPlaylist(
+        link: String,
+        title: String,
+        platform: String,
+        folderUri: String
+    ) = db.historyDao().updateFolderUriForItemOrPlaylist(link, title, platform, folderUri)
     suspend fun getHistorySnapshot(): List<HistoryRecordEntity> = db.historyDao().getAllSnapshot()
     suspend fun restoreHistory(records: List<HistoryRecordEntity>) = db.historyDao().upsertAll(records)
     suspend fun deleteHistory(id: Long) = db.historyDao().deleteById(id)
@@ -103,6 +120,9 @@ class MusicRepository(private val db: AppDatabase) {
     suspend fun deleteSyncedPlaylist(id: Long) = db.syncedPlaylistDao().deleteById(id)
 
     suspend fun addLocalAudio(item: LocalAudioItemEntity) = db.localAudioDao().upsert(item)
+    suspend fun getLocalAudioSnapshot(): List<LocalAudioItemEntity> = db.localAudioDao().getAllSnapshot()
+    suspend fun updateLocalAudioLocation(id: Long, contentUri: String, lyricsUri: String, folderUri: String) =
+        db.localAudioDao().updateLocation(id, contentUri, lyricsUri, folderUri)
     suspend fun deleteLocalAudio(id: Long) = db.localAudioDao().deleteById(id)
     suspend fun deleteLocalAudioBatch(ids: List<Long>) {
         if (ids.isEmpty()) return

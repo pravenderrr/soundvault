@@ -57,6 +57,9 @@ class DownloadEngine(
     private val _waitingForWifi = MutableStateFlow(false)
     val waitingForWifi: StateFlow<Boolean> = _waitingForWifi.asStateFlow()
 
+    private val _activeTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val activeTrackIds: StateFlow<Set<String>> = _activeTrackIds.asStateFlow()
+
     init {
         scope.launch {
             networkObserver.isUnmetered.collect { unmetered ->
@@ -152,15 +155,22 @@ class DownloadEngine(
             val availableSlots = (maxParallel - activeJobs.size).coerceAtLeast(0)
             if (availableSlots == 0 || queued.isEmpty()) {
                 _isRunning.value = activeJobs.isNotEmpty()
+                _activeTrackIds.value = activeJobs.keys.toSet()
                 return
             }
 
             val toStart = queued.filter { it.trackId !in activeJobs.keys }.take(availableSlots)
             for (track in toStart) {
+                // Atomically transition to RESOLVING before launching so concurrent dispatches never double-start
+                repository.updateProgress(track.trackId, QueueStatus.RESOLVING, 0.02f, 0L)
+                _progressMap.update { prev ->
+                    prev + (track.trackId to TrackProgressSnapshot(QueueStatus.RESOLVING, 0.02f, 0L))
+                }
                 val job = scope.launch { runTrackWithRetry(track) }
                 activeJobs[track.trackId] = job
             }
             _isRunning.value = activeJobs.isNotEmpty()
+            _activeTrackIds.value = activeJobs.keys.toSet()
         }
     }
 
@@ -219,6 +229,7 @@ class DownloadEngine(
             stateMutex.withLock {
                 activeJobs.remove(currentTrack.trackId)
                 _isRunning.value = activeJobs.isNotEmpty()
+                _activeTrackIds.value = activeJobs.keys.toSet()
             }
             dispatchAvailable()
         }
@@ -288,6 +299,7 @@ class DownloadEngine(
                 activeJobs.values.forEach { it.cancel() }
                 activeJobs.clear()
                 _isRunning.value = false
+                _activeTrackIds.value = emptySet()
             }
         }
     }

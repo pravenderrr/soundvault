@@ -21,7 +21,6 @@ import com.example.network.ProviderException
 import com.example.network.SpotifyAuth
 import com.example.player.MediaPlaybackController
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +52,7 @@ class SoundVaultPhase2And3Test {
     private lateinit var scope: CoroutineScope
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var httpProvider: HttpClientProvider
-    private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val moshi = Moshi.Builder().build()
 
     @Before
     fun setUp() {

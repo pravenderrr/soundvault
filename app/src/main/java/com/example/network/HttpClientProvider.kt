@@ -163,4 +163,17 @@ class HttpClientProvider(
             }
         }.getOrDefault(false)
     }
+
+    /**
+     * Lightweight HEAD probe using the interceptor-free imageClient (no auth/proxy leakage).
+     */
+    suspend fun headImageOk(url: String): Boolean = withContext(Dispatchers.IO) {
+        if (!UrlUtils.isSafeHttpsUrl(url)) return@withContext false
+        runCatching {
+            val req = Request.Builder().url(url).head().build()
+            imageClient.newCall(req).execute().use { resp ->
+                resp.code == 200 || resp.code == 206
+            }
+        }.getOrDefault(false)
+    }
 }

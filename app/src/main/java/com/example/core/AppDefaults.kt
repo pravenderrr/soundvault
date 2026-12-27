@@ -43,6 +43,8 @@ object AppDefaults {
     const val MAX_CONCURRENT_DOWNLOADS = 3
     const val PREFERRED_AUDIO_BITRATE = 320
     const val FILE_NAMING_TEMPLATE = "{artist}/{album}/{track_num} - {title}"
+    const val DEFAULT_CUSTOM_TEMPLATE = "{playlist}/{artist}/{track_num} - {title}"
+    val FILE_ORGANIZATION_MODE = FileOrganizationMode.PLAYLIST_OR_SINGLE
     const val AUTO_EXPORT_M3U8 = false
     const val AUTO_FETCH_LYRICS = true
     const val AUTO_RETRY_FAILED_COUNT = 2
@@ -70,6 +72,25 @@ object AppDefaults {
         val field = BuildConfig::class.java.getDeclaredField(fieldName)
         field.get(null) as? String
     }.getOrNull()
+}
+
+enum class FileOrganizationMode(val label: String, val description: String) {
+    PLAYLIST_OR_SINGLE(
+        "Playlist / Singles",
+        "Playlists/{name}, Albums/{name}, or Singles/"
+    ),
+    SINGLE_FLAT(
+        "Flat Folder",
+        "All songs directly inside download folder"
+    ),
+    ARTIST_ALBUM(
+        "Artist / Album",
+        "{artist}/{album}/{track}"
+    ),
+    CUSTOM_TEMPLATE(
+        "Custom Template",
+        "Use editable path tokens below"
+    )
 }
 
 enum class AudioFormatOption(val label: String, val extension: String) {

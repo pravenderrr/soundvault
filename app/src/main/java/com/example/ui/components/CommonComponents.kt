@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -43,7 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.core.ArtworkUrlUpgrader
 import com.example.core.ErrorCategory
 import com.example.ui.theme.LocalExtraColors
 
@@ -54,16 +57,22 @@ fun AlbumArtThumb(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 10.dp
 ) {
+    val context = LocalContext.current
     val fallbackPainter = painterResource(R.drawable.img_cover_placeholder_1798356050371)
     val inspectionPainter = if (LocalInspectionMode.current) fallbackPainter else null
-    val model = if (imageUrl.startsWith("https://") || imageUrl.startsWith("content://")) {
-        imageUrl
+    val trimmed = imageUrl.trim()
+    val data: Any = if (ArtworkUrlUpgrader.isRenderableArtworkUri(trimmed)) {
+        trimmed
     } else {
         R.drawable.img_cover_placeholder_1798356050371
     }
+    val request = ImageRequest.Builder(context)
+        .data(data)
+        .crossfade(false)
+        .build()
 
     AsyncImage(
-        model = model,
+        model = request,
         contentDescription = stringResource(R.string.cd_album_art),
         placeholder = inspectionPainter ?: fallbackPainter,
         error = fallbackPainter,

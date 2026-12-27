@@ -11,6 +11,7 @@ import com.example.core.SettingsRepository
 import com.example.data.db.AppDatabase
 import com.example.data.db.MusicRepository
 import com.example.download.DownloadEngine
+import com.example.download.LibraryFileOrganizer
 import com.example.download.PlaylistSyncWorker
 import com.example.download.SafStorageHelper
 import com.example.download.StreamingDownloader
@@ -25,7 +26,6 @@ import com.example.network.SpotifyProvider
 import com.example.network.YouTubeMusicProvider
 import com.example.player.MediaPlaybackController
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,7 +33,7 @@ import java.io.File
 
 class AppContainer(application: Application) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    val moshi: Moshi = Moshi.Builder().build()
 
     val settingsRepository = SettingsRepository(application, appScope, moshi = moshi)
     val networkObserver = NetworkObserver(application)
@@ -83,6 +83,14 @@ class AppContainer(application: Application) {
     )
 
     val playbackController = MediaPlaybackController(application, appScope)
+
+    val libraryFileOrganizer = LibraryFileOrganizer(
+        settingsRepository = settingsRepository,
+        repository = repository,
+        safStorageHelper = safStorageHelper,
+        activeDownloadIdsProvider = { downloadEngine.activeTrackIds.value },
+        currentPlayingUriProvider = { playbackController.state.value.currentTrack?.contentUri }
+    )
 }
 
 class SoundVaultApp : Application(), ImageLoaderFactory {

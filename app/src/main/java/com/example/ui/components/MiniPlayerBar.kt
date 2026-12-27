@@ -35,6 +35,7 @@ import com.example.player.PlaybackState
 @Composable
 fun MiniPlayerBar(
     state: PlaybackState,
+    positionMs: Long,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -43,7 +44,7 @@ fun MiniPlayerBar(
 ) {
     val track = state.currentTrack ?: return
     val progress = if (state.durationMs > 0L) {
-        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+        (positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     Surface(

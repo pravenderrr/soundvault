@@ -18,9 +18,11 @@ import com.example.SoundVaultApp
 import com.example.data.db.QueueStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -31,6 +33,7 @@ class DownloadForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var observerJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,13 +65,12 @@ class DownloadForegroundService : Service() {
         }
 
         val container = (application as SoundVaultApp).container
-        serviceScope.launch {
+        observerJob?.cancel()
+        observerJob = serviceScope.launch {
             combine(
                 container.repository.queue,
                 container.downloadEngine.progressMap
             ) { queue, progressMap ->
-                queue to progressMap
-            }.collect { (queue, progressMap) ->
                 val active = queue.filter {
                     val st = progressMap[it.trackId]?.status ?: it.status
                     st == QueueStatus.DOWNLOADING || st == QueueStatus.RESOLVING || st == QueueStatus.TAGGING
@@ -76,29 +78,49 @@ class DownloadForegroundService : Service() {
                 val queuedCount = queue.count { it.status == QueueStatus.QUEUED }
 
                 if (active.isEmpty() && queuedCount == 0) {
-                    stopSelfCleanly()
-                    return@collect
-                }
-
-                val lead = active.firstOrNull()
-                if (lead != null) {
-                    val snap = progressMap[lead.trackId]
-                    val pct = ((snap?.progress ?: lead.progress) * 100f).toInt().coerceIn(0, 100)
-                    val title = if (active.size > 1) "${lead.title} (+${active.size - 1} active)" else lead.title
-                    val statusLabel = when (snap?.status ?: lead.status) {
-                        QueueStatus.RESOLVING -> "Matching stream…"
-                        QueueStatus.TAGGING -> "Embedding tags & lyrics…"
-                        else -> "$pct% • $queuedCount queued"
-                    }
-                    updateNotification(buildNotification(title, statusLabel, pct))
+                    NotificationPayload(stop = true)
                 } else {
-                    updateNotification(buildNotification("SoundVault Queue", "$queuedCount track(s) waiting", -1))
+                    val lead = active.firstOrNull()
+                    if (lead != null) {
+                        val snap = progressMap[lead.trackId]
+                        val pct = ((snap?.progress ?: lead.progress) * 100f).toInt().coerceIn(0, 100)
+                        val title = if (active.size > 1) "${lead.title} (+${active.size - 1} active)" else lead.title
+                        val statusLabel = when (snap?.status ?: lead.status) {
+                            QueueStatus.RESOLVING -> "Matching stream…"
+                            QueueStatus.TAGGING -> "Embedding tags & lyrics…"
+                            else -> "$pct% • $queuedCount queued"
+                        }
+                        NotificationPayload(title = title, content = statusLabel, progressPercent = pct)
+                    } else {
+                        NotificationPayload(
+                            title = "SoundVault Queue",
+                            content = "$queuedCount track(s) waiting",
+                            progressPercent = -1
+                        )
+                    }
                 }
             }
+                .distinctUntilChanged()
+                .collect { payload ->
+                    if (payload.stop) {
+                        stopSelfCleanly()
+                    } else {
+                        updateNotification(
+                            buildNotification(payload.title, payload.content, payload.progressPercent)
+                        )
+                    }
+                }
         }
 
         return START_NOT_STICKY
     }
+
+    private data class NotificationPayload(
+        val title: String = "",
+        val content: String = "",
+        val progressPercent: Int = -1,
+        val stop: Boolean = false
+    )
 
     override fun onDestroy() {
         releaseWakeLock()

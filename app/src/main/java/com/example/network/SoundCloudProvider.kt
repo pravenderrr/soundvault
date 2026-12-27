@@ -172,7 +172,10 @@ class SoundCloudProvider(
         val title = obj.optString("title")
         if (id <= 0L || title.isBlank()) return null
         val user = obj.optJSONObject("user")?.optString("username").orEmpty().ifBlank { "SoundCloud Artist" }
-        val cover = obj.optString("artwork_url").replace("-large", "-t500x500")
+        val rawArt = if (obj.isNull("artwork_url")) "" else obj.optString("artwork_url").trim()
+        val cover = com.example.core.ArtworkUrlUpgrader.upgradeSoundCloud(
+            rawArt.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        )
         val durSec = (obj.optLong("duration", 0L) / 1000L).toInt().coerceAtLeast(0)
         val permalink = obj.optString("permalink_url").ifBlank { "https://soundcloud.com/tracks/$id" }
 

@@ -103,6 +103,16 @@ object StorageUtils {
         (before - after).coerceAtLeast(0L)
     }
 
+    /**
+     * Clears both Coil image caches and temporary download/app caches while keeping
+     * active `.part` files intact whenever downloads are running.
+     */
+    suspend fun clearAllCaches(context: Context, protectActiveDownloads: Boolean): Long {
+        val imgFreed = clearImageCache(context)
+        val tmpFreed = clearTempCache(context, protectActiveDownloads)
+        return imgFreed + tmpFreed
+    }
+
     internal fun deleteChildren(dir: File, skipPartFiles: Boolean) {
         if (!dir.exists() || !dir.isDirectory) return
         dir.listFiles().orEmpty().forEach { child ->

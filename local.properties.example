@@ -1,0 +1,10 @@
+# Documentation-only template for local Android Studio builds.
+# Do NOT commit a real local.properties file and do NOT place API keys here.
+#
+# Android Studio creates local.properties automatically with your SDK path:
+#   sdk.dir=/Users/your-name/Library/Android/sdk       # macOS
+#   sdk.dir=C\:\\Users\\your-name\\AppData\\Local\\Android\\Sdk  # Windows
+#   sdk.dir=/home/your-name/Android/Sdk                # Linux
+#
+# For optional SoundVault developer API keys, copy .env.example to .env
+# (or configure them in the Secrets panel in AI Studio).

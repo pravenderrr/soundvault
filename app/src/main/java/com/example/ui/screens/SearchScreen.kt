@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -72,6 +73,15 @@ import com.example.ui.components.MatchConfidenceBadge
 import com.example.ui.theme.LocalExtraColors
 import com.example.ui.viewmodel.SearchUiState
 
+private val SearchProviderFilters = listOf(
+    null to "All",
+    ProviderType.JIOSAAVN to "JioSaavn",
+    ProviderType.YOUTUBE_MUSIC to "YT Music",
+    ProviderType.SPOTIFY to "Spotify",
+    ProviderType.GAANA to "Gaana",
+    ProviderType.SOUNDCLOUD to "SoundCloud"
+)
+
 @Composable
 fun SearchScreen(
     query: String,
@@ -95,13 +105,6 @@ fun SearchScreen(
 ) {
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
-    val filters = listOf(
-        null to "All",
-        ProviderType.JIOSAAVN to "JioSaavn",
-        ProviderType.YOUTUBE_MUSIC to "YT Music",
-        ProviderType.SPOTIFY to "Spotify",
-        ProviderType.SOUNDCLOUD to "SoundCloud"
-    )
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -156,6 +159,18 @@ fun SearchScreen(
                 },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onQueryChange("") },
+                                modifier = Modifier.testTag("search_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 coroutineScope.launch {
@@ -200,7 +215,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(filters, key = { it.second }) { (provider, label) ->
+                    items(SearchProviderFilters, key = { it.second }) { (provider, label) ->
                         FilterChip(
                             selected = providerFilter == provider,
                             onClick = { onFilterChange(provider) },

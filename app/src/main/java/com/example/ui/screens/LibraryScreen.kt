@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -106,6 +107,11 @@ fun LibraryScreen(
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var alsoDeleteDeviceFiles by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
 
     val filteredLocal = remember(localAudio, localFilter, localSort) {
         val q = localFilter.trim().lowercase()
@@ -510,9 +516,11 @@ fun LibraryScreen(
                     } else {
                         items(filteredHistory, key = { it.id }) { rec ->
                             val dismissState = rememberSwipeToDismissBoxState()
-                            LaunchedEffect(dismissState.currentValue) {
+                            LaunchedEffect(dismissState.currentValue, rec.id) {
                                 if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
                                     onDeleteHistory(rec)
+                                    // Reset state immediately so restoring via Undo never re-triggers delete
+                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                                 }
                             }
                             SwipeToDismissBox(

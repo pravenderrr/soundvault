@@ -28,15 +28,23 @@ class NetworkObserver(context: Context) {
 
     private var registered = false
 
+    private fun hasValidatedInternet(caps: NetworkCapabilities?): Boolean {
+        if (caps == null) return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
-            val unmetered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
-            updateNetwork(network, available = true, unmetered = unmetered)
+            val valid = hasValidatedInternet(caps)
+            val unmetered = valid &&
+                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+            updateNetwork(network, available = valid, unmetered = unmetered)
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasInternet = hasValidatedInternet(networkCapabilities)
             val unmetered = hasInternet &&
                 networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             updateNetwork(network, available = hasInternet, unmetered = unmetered)
@@ -68,13 +76,13 @@ class NetworkObserver(context: Context) {
     private fun checkCurrentConnectivity(): Boolean = runCatching {
         val active = connectivityManager.activeNetwork ?: return false
         val caps = connectivityManager.getNetworkCapabilities(active) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        hasValidatedInternet(caps)
     }.getOrDefault(false)
 
     private fun checkCurrentUnmetered(): Boolean = runCatching {
         val active = connectivityManager.activeNetwork ?: return false
         val caps = connectivityManager.getNetworkCapabilities(active) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        hasValidatedInternet(caps) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }.getOrDefault(false)
 

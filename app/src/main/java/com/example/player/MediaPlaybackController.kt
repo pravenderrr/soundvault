@@ -12,12 +12,12 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.example.core.ArtworkUrlUpgrader
 import com.example.data.db.LocalAudioItemEntity
 import com.example.network.ChapterItem
 import com.google.common.util.concurrent.ListenableFuture
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,9 +73,22 @@ class MediaPlaybackController(
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                startTicker()
+            } else {
+                positionTickerJob?.cancel()
+                controller?.let { _positionMs.value = it.currentPosition.coerceAtLeast(0L) }
+            }
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            _state.update { it.copy(playbackSpeed = clampSpeed(playbackParameters.speed)) }
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -112,8 +125,11 @@ class MediaPlaybackController(
                     controller = ctrl
                     ctrl.addListener(listener)
                     applyAudioOptionsToController(ctrl)
-                    startTicker()
+                    if (ctrl.isPlaying) startTicker()
                     syncCurrentTrack()
+                }.onFailure {
+                    controllerFuture = null
+                    controller = null
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -123,10 +139,12 @@ class MediaPlaybackController(
     fun playQueue(items: List<LocalAudioItemEntity>, startIndex: Int = 0) {
         if (items.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
+        _positionMs.value = 0L
         _state.update {
             it.copy(
                 queue = items,
                 currentTrack = items[safeIndex],
+                positionMs = 0L,
                 lyrics = parseLrc(items[safeIndex].lyricsLrc),
                 chapters = parseChapters(items[safeIndex].chaptersJson)
             )
@@ -156,8 +174,9 @@ class MediaPlaybackController(
                 .setArtist(item.artist)
                 .setAlbumTitle(item.album)
                 .apply {
-                    if (item.artworkUri.startsWith("https://") || item.artworkUri.startsWith("content://")) {
-                        setArtworkUri(Uri.parse(item.artworkUri))
+                    val art = item.artworkUri.trim()
+                    if (ArtworkUrlUpgrader.isRenderableArtworkUri(art)) {
+                        setArtworkUri(Uri.parse(art))
                     }
                 }
                 .build()
@@ -186,8 +205,10 @@ class MediaPlaybackController(
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _positionMs.value = clamped
+        _state.update { it.copy(positionMs = clamped) }
     }
 
     fun toggleShuffle() {
@@ -270,15 +291,26 @@ class MediaPlaybackController(
         val snap = _state.value
         val remaining = snap.queue.filterNot { it.contentUri in deletedContentUris }
         val currentDeleted = snap.currentTrack?.contentUri in deletedContentUris
-        if (!currentDeleted) {
-            _state.update { it.copy(queue = remaining) }
-            return
-        }
         scope.launch(Dispatchers.Main.immediate) {
+            if (!currentDeleted) {
+                // Remove deleted non-current items from active MediaController timeline too
+                controller?.let { ctrl ->
+                    for (i in ctrl.mediaItemCount - 1 downTo 0) {
+                        if (ctrl.getMediaItemAt(i).mediaId in deletedContentUris) {
+                            ctrl.removeMediaItem(i)
+                        }
+                    }
+                }
+                _state.update { it.copy(queue = remaining) }
+                return@launch
+            }
             if (remaining.isEmpty()) {
                 controller?.stop()
                 controller?.clearMediaItems()
                 sleepTimerJob?.cancel()
+                pauseAfterCurrentTrack = false
+                positionTickerJob?.cancel()
+                _positionMs.value = 0L
                 _state.update {
                     PlaybackState(
                         playbackSpeed = it.playbackSpeed,
@@ -290,6 +322,7 @@ class MediaPlaybackController(
                 if (ctrl != null) {
                     applyQueueToController(ctrl, remaining, 0)
                 }
+                _positionMs.value = 0L
                 _state.update {
                     it.copy(
                         queue = remaining,
@@ -305,7 +338,11 @@ class MediaPlaybackController(
 
     fun dismissPlayer() {
         controller?.stop()
+        controller?.clearMediaItems()
         sleepTimerJob?.cancel()
+        pauseAfterCurrentTrack = false
+        positionTickerJob?.cancel()
+        _positionMs.value = 0L
         _state.update {
             PlaybackState(
                 playbackSpeed = it.playbackSpeed,
@@ -318,16 +355,15 @@ class MediaPlaybackController(
         positionTickerJob?.cancel()
         positionTickerJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
-                val ctrl = controller
-                if (ctrl != null) {
-                    val dur = ctrl.duration.takeIf { it > 0L } ?: _state.value.currentTrack?.durationMs ?: 0L
-                    _state.update {
-                        it.copy(
-                            positionMs = ctrl.currentPosition.coerceAtLeast(0L),
-                            durationMs = dur.coerceAtLeast(0L),
-                            isPlaying = ctrl.isPlaying
-                        )
-                    }
+                val ctrl = controller ?: break
+                if (!ctrl.isPlaying) {
+                    _positionMs.value = ctrl.currentPosition.coerceAtLeast(0L)
+                    break
+                }
+                val dur = ctrl.duration.takeIf { it > 0L } ?: _state.value.currentTrack?.durationMs ?: 0L
+                _positionMs.value = ctrl.currentPosition.coerceAtLeast(0L)
+                if (dur > 0L && dur != _state.value.durationMs) {
+                    _state.update { it.copy(durationMs = dur.coerceAtLeast(0L)) }
                 }
                 delay(400L)
             }
@@ -362,7 +398,7 @@ class MediaPlaybackController(
     companion object {
         private val lrcRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
         private val chapterAdapter by lazy {
-            val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+            val moshi = Moshi.Builder().build()
             moshi.adapter<List<ChapterItem>>(
                 Types.newParameterizedType(List::class.java, ChapterItem::class.java)
             )

@@ -23,6 +23,8 @@ import com.example.data.db.LocalAudioItemEntity
 import com.example.data.db.QueueStatus
 import com.example.data.db.QueueTrackEntity
 import com.example.data.db.SyncedPlaylistEntity
+import com.example.core.AppDefaults
+import com.example.download.OrganizeProgress
 import com.example.download.PlaylistSyncWorker
 import com.example.download.TrackProgressSnapshot
 import java.io.File
@@ -73,7 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepo = container.settingsRepository
     private val coordinator = container.providerCoordinator
     private val downloadEngine = container.downloadEngine
-    private val safHelper = container.safStorageHelper
+    val safHelper = container.safStorageHelper
+    private val fileOrganizer = container.libraryFileOrganizer
     private val playback = container.playbackController
     private val backupAdapter = container.moshi.adapter(AppBackupPayload::class.java)
     private val chapterAdapter = container.moshi.adapter<List<ChapterItem>>(
@@ -81,12 +84,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val settings: StateFlow<AppSettings> = settingsRepo.settings
+    val credentialSaveError: StateFlow<String?> = settingsRepo.credentialSaveError
     val isOnline: StateFlow<Boolean> = container.networkObserver.isOnline
     val isUnmetered: StateFlow<Boolean> = container.networkObserver.isUnmetered
     val waitingForWifi: StateFlow<Boolean> = downloadEngine.waitingForWifi
     val downloadsRunning: StateFlow<Boolean> = downloadEngine.isRunning
     val progressMap: StateFlow<Map<String, TrackProgressSnapshot>> = downloadEngine.progressMap
     val playbackState: StateFlow<PlaybackState> = playback.state
+    val playbackPositionMs: StateFlow<Long> = playback.positionMs
+    val organizeProgress: StateFlow<OrganizeProgress> = fileOrganizer.progress
 
     private val _storageBreakdown = MutableStateFlow(StorageBreakdown(isScanning = true))
     val storageBreakdown: StateFlow<StorageBreakdown> = _storageBreakdown.asStateFlow()
@@ -136,6 +142,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _deletedHistoryUndo = MutableSharedFlow<HistoryRecordEntity>(extraBufferCapacity = 4)
     val deletedHistoryUndo = _deletedHistoryUndo.asSharedFlow()
 
+    private val _deletedLocalAudioUndo = MutableSharedFlow<LocalAudioItemEntity>(extraBufferCapacity = 4)
+    val deletedLocalAudioUndo = _deletedLocalAudioUndo.asSharedFlow()
+
+    private val _navigateToSearchEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val navigateToSearchEvent = _navigateToSearchEvent.asSharedFlow()
+
     private val _requestNotificationPermission = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val requestNotificationPermission = _requestNotificationPermission.asSharedFlow()
     private var notificationPrompted = false
@@ -155,8 +167,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun handleSharedText(sharedText: String?) {
         val url = UrlUtils.extractFirstHttpUrl(sharedText) ?: return
         _searchQuery.value = url
+        _navigateToSearchEvent.tryEmit(Unit)
         performSearch(url)
     }
+
+    fun clearCredentialSaveError() = settingsRepo.clearCredentialSaveError()
+
+    fun hasSafWritePermission(treeUri: String): Boolean = safHelper.hasWritePermission(treeUri)
 
     fun performSearch(inputOverride: String? = null) {
         val query = (inputOverride ?: _searchQuery.value).trim()
@@ -278,8 +295,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             matchScore = candidate.matchScore
         )
         applyCandidateUpdateToSearch(updated)
+        viewModelScope.launch {
+            val queued = repository.getQueueTrack(track.trackId)
+            if (queued != null) {
+                repository.updateQueueTrack(
+                    queued.copy(
+                        streamUrl = candidate.streamUrl,
+                        streamFormat = candidate.format,
+                        streamBitrateKbps = candidate.bitrateKbps,
+                        streamProvider = candidate.provider,
+                        matchScore = candidate.matchScore,
+                        status = if (queued.status == QueueStatus.FAILED) QueueStatus.QUEUED else queued.status,
+                        errorCategory = if (queued.status == QueueStatus.FAILED) "" else queued.errorCategory,
+                        errorMessage = if (queued.status == QueueStatus.FAILED) "" else queued.errorMessage,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                if (queued.status == QueueStatus.FAILED) {
+                    downloadEngine.kickQueue()
+                }
+            }
+        }
         _alternatePicker.value = null
         _snackbarMessage.tryEmit("Matched with ${candidate.provider} (${candidate.matchScore}%)")
+    }
+
+    fun openAlternateSourcePickerForQueue(track: QueueTrackEntity) {
+        val platform = ProviderType.entries.firstOrNull { it.displayName == track.platform } ?: ProviderType.JIOSAAVN
+        val resolved = ResolvedTrack(
+            trackId = track.trackId,
+            title = track.title,
+            artists = track.artistsCsv.split(',').map { it.trim() }.filter { it.isNotBlank() },
+            album = track.album,
+            trackNumber = track.trackNumber,
+            year = track.year,
+            genre = track.genre,
+            durationSec = track.durationSec,
+            platform = platform,
+            sourceUrl = track.sourceUrl,
+            coverUrl = track.coverUrl,
+            streamUrl = track.streamUrl,
+            streamFormat = track.streamFormat,
+            streamBitrateKbps = track.streamBitrateKbps,
+            streamProvider = track.streamProvider,
+            matchScore = track.matchScore,
+            candidates = coordinator.decodeCandidates(track.candidatesJson),
+            isPodcastEpisode = track.isPodcastEpisode
+        )
+        openAlternateSourcePicker(resolved)
     }
 
     fun dismissAlternatePicker() {
@@ -465,6 +528,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resetDownloadLocationToAppStorage() {
+        viewModelScope.launch {
+            settingsRepo.update {
+                it.copy(
+                    downloadTreeUri = "",
+                    downloadDirectoryLabel = AppDefaults.DOWNLOAD_DIRECTORY_LABEL
+                )
+            }
+            _snackbarMessage.tryEmit("Download folder reset to App Storage.")
+        }
+    }
+
+    fun organizeExistingFiles() {
+        viewModelScope.launch {
+            val result = fileOrganizer.organizeAll()
+            refreshStorageBreakdown()
+            _snackbarMessage.tryEmit(result.summaryMessage())
+        }
+    }
+
     // Local audio import via SAF OpenMultipleDocuments
     fun importLocalAudioUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -514,7 +597,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.deleteLocalAudio(id)
             if (target != null) {
                 playback.handleDeletedTracks(setOf(target.contentUri))
+                _deletedLocalAudioUndo.tryEmit(target)
             }
+        }
+    }
+
+    fun undoDeleteLocalAudio(item: LocalAudioItemEntity) {
+        viewModelScope.launch {
+            repository.addLocalAudio(item)
         }
     }
 
@@ -585,6 +675,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = StorageUtils.computeBreakdown(app)
             _storageBreakdown.value = updated
             _snackbarMessage.tryEmit("Cleared ${StorageUtils.formatBytes(freed)} of temp cache.")
+        }
+    }
+
+    fun clearAllCaches() {
+        viewModelScope.launch {
+            _storageBreakdown.update { it.copy(isClearing = true) }
+            val freed = StorageUtils.clearAllCaches(
+                context = app,
+                protectActiveDownloads = downloadEngine.isRunning.value
+            )
+            val updated = StorageUtils.computeBreakdown(app)
+            _storageBreakdown.value = updated
+            _snackbarMessage.tryEmit("Cleared ${StorageUtils.formatBytes(freed)} across app caches.")
         }
     }
 
@@ -695,6 +798,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     maxConcurrentDownloads = cfg.maxConcurrentDownloads,
                     preferredFormat = cfg.preferredFormat.name,
                     preferredBitrateKbps = cfg.preferredBitrateKbps,
+                    fileOrganizationMode = cfg.fileOrganizationMode.name,
                     fileNamingTemplate = cfg.fileNamingTemplate,
                     duplicatePolicy = cfg.duplicatePolicy.name,
                     autoExportM3u8 = cfg.autoExportM3u8,

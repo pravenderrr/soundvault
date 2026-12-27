@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,9 +117,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
-            viewModel.handleSharedText(shared)
+            if (!shared.isNullOrBlank()) {
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                viewModel.handleSharedText(shared)
+            }
         }
     }
 }
@@ -142,12 +146,15 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
     val localAudio by viewModel.localAudio.collectAsStateWithLifecycle()
     val syncedPlaylists by viewModel.syncedPlaylists.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val playbackPositionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
     val alternatePicker by viewModel.alternatePicker.collectAsStateWithLifecycle()
     val waitingForWifi by viewModel.waitingForWifi.collectAsStateWithLifecycle()
     val downloadsRunning by viewModel.downloadsRunning.collectAsStateWithLifecycle()
     val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+    val organizeProgress by viewModel.organizeProgress.collectAsStateWithLifecycle()
+    val credentialSaveError by viewModel.credentialSaveError.collectAsStateWithLifecycle()
 
-    var showFullPlayer by remember { mutableStateOf(false) }
+    var showFullPlayer by rememberSaveable { mutableStateOf(false) }
     var pendingExportCreds by remember { mutableStateOf(false) }
     var pendingImportCreds by remember { mutableStateOf(false) }
 
@@ -186,6 +193,19 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
             )
             if (result == SnackbarResult.ActionPerformed) {
                 viewModel.undoDeleteHistory(deleted)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.deletedLocalAudioUndo.collect { deleted ->
+            val result = snackbarHostState.showSnackbar(
+                message = "Removed \"${deleted.title}\" from library",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.undoDeleteLocalAudio(deleted)
             }
         }
     }
@@ -235,6 +255,12 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.navigateToSearchEvent.collect {
+            navigateTo(Routes.SEARCH)
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -246,6 +272,7 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
                     AnimatedVisibility(visible = playbackState.currentTrack != null) {
                         MiniPlayerBar(
                             state = playbackState,
+                            positionMs = playbackPositionMs,
                             onExpand = { showFullPlayer = true },
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onSkipNext = viewModel::skipNext,
@@ -377,6 +404,7 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
                                 onPlayCompleted = viewModel::playCompletedQueueTrack,
                                 onOpenFolder = viewModel::openFolder,
                                 onOpenSettings = { navigateTo(Routes.SETTINGS) },
+                                onOpenMatchPickerForQueue = viewModel::openAlternateSourcePickerForQueue,
                                 onCheckNow = viewModel::kickQueueNow,
                                 onNavigateSearch = { navigateTo(Routes.SEARCH) }
                             )
@@ -406,16 +434,27 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
                             )
                         }
                         composable(Routes.SETTINGS) {
+                            val safHealthy = remember(settings.downloadTreeUri) {
+                                viewModel.hasSafWritePermission(settings.downloadTreeUri)
+                            }
                             SettingsScreen(
                                 settings = settings,
                                 storageBreakdown = storageBreakdown,
                                 downloadsRunning = downloadsRunning,
+                                safWriteHealthy = safHealthy,
+                                organizeProgress = organizeProgress,
+                                credentialSaveError = credentialSaveError,
+                                onDismissCredentialError = viewModel::clearCredentialSaveError,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onResetCredentials = viewModel::resetCredentials,
                                 onPickDownloadFolder = { folderPickerLauncher.launch(null) },
+                                onOpenDownloadFolder = { viewModel.openFolder(settings.downloadTreeUri) },
+                                onResetDownloadFolder = viewModel::resetDownloadLocationToAppStorage,
+                                onOrganizeExistingFiles = viewModel::organizeExistingFiles,
                                 onRefreshStorage = viewModel::refreshStorageBreakdown,
                                 onClearImageCache = viewModel::clearImageCache,
                                 onClearTempCache = viewModel::clearTempCache,
+                                onClearAllCaches = viewModel::clearAllCaches,
                                 onExportBackup = { includeCreds ->
                                     pendingExportCreds = includeCreds
                                     exportBackupLauncher.launch("soundvault_backup.json")
@@ -444,6 +483,7 @@ private fun SoundVaultShell(viewModel: MainViewModel) {
     if (showFullPlayer && playbackState.currentTrack != null) {
         FullPlayerSheet(
             state = playbackState,
+            positionMs = playbackPositionMs,
             onDismiss = { showFullPlayer = false },
             onTogglePlayPause = viewModel::togglePlayPause,
             onSkipNext = viewModel::skipNext,

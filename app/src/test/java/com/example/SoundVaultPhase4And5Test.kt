@@ -13,7 +13,6 @@ import com.example.data.db.MusicRepository
 import com.example.download.PlaylistSyncWorker
 import com.example.player.MediaPlaybackController
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -35,7 +34,7 @@ class SoundVaultPhase4And5Test {
     private lateinit var context: Context
     private lateinit var db: AppDatabase
     private lateinit var repo: MusicRepository
-    private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val moshi = Moshi.Builder().build()
 
     @Before
     fun setUp() {

@@ -5,7 +5,6 @@ import com.example.core.ProviderType
 import com.example.core.UrlUtils
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,7 +24,7 @@ class ProviderCoordinator(
     val gaanaProvider: GaanaProvider,
     val lyricsProvider: LyricsProvider,
     private val httpClientProvider: HttpClientProvider? = null,
-    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val moshi: Moshi = Moshi.Builder().build()
 ) {
     private val matchSemaphore = Semaphore(3)
     private val candidateListAdapter = moshi.adapter<List<TrackCandidate>>(

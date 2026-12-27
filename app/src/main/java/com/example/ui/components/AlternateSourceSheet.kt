@@ -125,9 +125,8 @@ fun AlternateSourceSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(state.candidates, key = { "${it.provider}:${it.id}" }) { cand ->
-                        val isSelected = cand.provider == state.track.streamProvider &&
-                            cand.title == state.track.title ||
-                            (state.track.streamUrl.isNotBlank() && cand.streamUrl == state.track.streamUrl)
+                        val isSelected = state.track.streamUrl.isNotBlank() &&
+                            cand.streamUrl == state.track.streamUrl
                         val barColor = when {
                             cand.matchScore >= 85 -> MaterialTheme.colorScheme.primary
                             cand.matchScore >= 60 -> extras.warning

@@ -275,7 +275,7 @@ class JioSaavnProvider(
     }
 
     private fun upscaleImage(url: String): String =
-        url.replace("150x150", "500x500").replace("50x50", "500x500").replaceFirst("http://", "https://")
+        com.example.core.ArtworkUrlUpgrader.upgradeJioSaavn(url)
 
     private fun decodeHtml(raw: String): String =
         raw.replace("&quot;", "\"")

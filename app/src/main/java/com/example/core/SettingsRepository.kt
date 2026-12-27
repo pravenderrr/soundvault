@@ -10,7 +10,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +27,7 @@ class SettingsRepository(
     context: Context,
     scope: CoroutineScope,
     private val crypto: KeystoreCrypto = KeystoreCrypto(),
-    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val moshi: Moshi = Moshi.Builder().build()
 ) {
     private val dataStore = context.applicationContext.soundVaultDataStore
     private val credentialAdapter = moshi.adapter(EncryptedCredentialsBundle::class.java)
@@ -47,6 +46,7 @@ class SettingsRepository(
         val MAX_CONCURRENT = intPreferencesKey("max_concurrent_downloads")
         val PREFERRED_FORMAT = stringPreferencesKey("preferred_audio_format")
         val PREFERRED_BITRATE = intPreferencesKey("preferred_audio_bitrate")
+        val FILE_ORGANIZATION_MODE = stringPreferencesKey("file_organization_mode")
         val NAMING_TEMPLATE = stringPreferencesKey("file_naming_template")
         val DUPLICATE_POLICY = stringPreferencesKey("duplicate_policy")
         val AUTO_EXPORT_M3U8 = booleanPreferencesKey("auto_export_m3u8")
@@ -62,6 +62,13 @@ class SettingsRepository(
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _credentialSaveError = MutableStateFlow<String?>(null)
+    val credentialSaveError: StateFlow<String?> = _credentialSaveError.asStateFlow()
+
+    fun clearCredentialSaveError() {
+        _credentialSaveError.value = null
+    }
 
     val current: AppSettings
         get() = _settings.value
@@ -92,6 +99,9 @@ class SettingsRepository(
         val theme = prefs[Keys.THEME_MODE]?.let { raw ->
             ThemeMode.entries.firstOrNull { it.name == raw }
         } ?: ThemeMode.DARK_HIGH_CONTRAST
+        val orgMode = prefs[Keys.FILE_ORGANIZATION_MODE]?.let { raw ->
+            FileOrganizationMode.entries.firstOrNull { it.name == raw }
+        } ?: AppDefaults.FILE_ORGANIZATION_MODE
 
         return AppSettings(
             spotifyClientId = creds.spotifyClientId,
@@ -113,6 +123,7 @@ class SettingsRepository(
             preferredFormat = format,
             preferredBitrateKbps = (prefs[Keys.PREFERRED_BITRATE] ?: AppDefaults.PREFERRED_AUDIO_BITRATE)
                 .takeIf { it in setOf(128, 192, 256, 320) } ?: AppDefaults.PREFERRED_AUDIO_BITRATE,
+            fileOrganizationMode = orgMode,
             fileNamingTemplate = prefs[Keys.NAMING_TEMPLATE]?.ifBlank { AppDefaults.FILE_NAMING_TEMPLATE }
                 ?: AppDefaults.FILE_NAMING_TEMPLATE,
             duplicatePolicy = dupPolicy,
@@ -148,7 +159,15 @@ class SettingsRepository(
                 playbackSpeed = next.playbackSpeed.coerceIn(0.5f, 2.5f),
                 fileNamingTemplate = next.fileNamingTemplate.ifBlank { AppDefaults.FILE_NAMING_TEMPLATE }
             )
-            _settings.value = sanitized
+            val prev = _settings.value
+            val credsChanged = prev.spotifyClientId != sanitized.spotifyClientId ||
+                prev.spotifyClientSecret != sanitized.spotifyClientSecret ||
+                prev.youtubeApiKey != sanitized.youtubeApiKey ||
+                prev.soundCloudClientId != sanitized.soundCloudClientId ||
+                prev.soundCloudAltClientId != sanitized.soundCloudAltClientId ||
+                prev.gaanaToken != sanitized.gaanaToken ||
+                prev.analyticsAppKey != sanitized.analyticsAppKey
+
             val bundle = EncryptedCredentialsBundle(
                 spotifyClientId = sanitized.spotifyClientId,
                 spotifyClientSecret = sanitized.spotifyClientSecret,
@@ -161,34 +180,52 @@ class SettingsRepository(
             val encryptedJson = runCatching { credentialAdapter.toJson(bundle) }
                 .getOrNull()
                 ?.let { crypto.encrypt(it) }
-                .orEmpty()
+
+            val effectiveState = if (credsChanged && encryptedJson.isNullOrEmpty()) {
+                _credentialSaveError.value =
+                    "Could not encrypt API credentials with Android Keystore. Changes to keys were not saved."
+                sanitized.copy(
+                    spotifyClientId = prev.spotifyClientId,
+                    spotifyClientSecret = prev.spotifyClientSecret,
+                    youtubeApiKey = prev.youtubeApiKey,
+                    soundCloudClientId = prev.soundCloudClientId,
+                    soundCloudAltClientId = prev.soundCloudAltClientId,
+                    gaanaToken = prev.gaanaToken,
+                    analyticsAppKey = prev.analyticsAppKey
+                )
+            } else {
+                if (credsChanged) _credentialSaveError.value = null
+                sanitized
+            }
+            _settings.value = effectiveState
 
             dataStore.edit { prefs ->
-                if (encryptedJson.isNotEmpty()) {
+                if (!encryptedJson.isNullOrEmpty()) {
                     prefs[Keys.ENCRYPTED_CREDENTIALS] = encryptedJson
                 }
-                prefs[Keys.CORS_PROXY_URL] = sanitized.corsProxyUrl
-                prefs[Keys.ENABLE_CORS_NATIVE] = sanitized.enableCorsProxyOnNative
-                prefs[Keys.CONNECT_TIMEOUT] = sanitized.connectTimeoutSeconds
-                prefs[Keys.SOCKET_TIMEOUT] = sanitized.socketTimeoutSeconds
-                prefs[Keys.ANALYTICS_ENABLED] = sanitized.analyticsEnabled
-                prefs[Keys.ANALYTICS_SERVER_URL] = sanitized.analyticsServerUrl
-                prefs[Keys.DOWNLOAD_TREE_URI] = sanitized.downloadTreeUri
-                prefs[Keys.DOWNLOAD_DIR_LABEL] = sanitized.downloadDirectoryLabel
-                prefs[Keys.MAX_CONCURRENT] = sanitized.maxConcurrentDownloads
-                prefs[Keys.PREFERRED_FORMAT] = sanitized.preferredFormat.name
-                prefs[Keys.PREFERRED_BITRATE] = sanitized.preferredBitrateKbps
-                prefs[Keys.NAMING_TEMPLATE] = sanitized.fileNamingTemplate
-                prefs[Keys.DUPLICATE_POLICY] = sanitized.duplicatePolicy.name
-                prefs[Keys.AUTO_EXPORT_M3U8] = sanitized.autoExportM3u8
-                prefs[Keys.AUTO_FETCH_LYRICS] = sanitized.autoFetchLyrics
-                prefs[Keys.AUTO_RETRY_COUNT] = sanitized.autoRetryCount
-                prefs[Keys.PLAYBACK_SPEED] = sanitized.playbackSpeed
-                prefs[Keys.SKIP_SILENCE] = sanitized.skipSilenceEnabled
-                prefs[Keys.WIFI_ONLY_DOWNLOADS] = sanitized.wifiOnlyDownloads
-                prefs[Keys.SYNC_WIFI_ONLY] = sanitized.syncWifiOnly
-                prefs[Keys.SYNC_REQUIRE_CHARGING] = sanitized.syncRequireCharging
-                prefs[Keys.THEME_MODE] = sanitized.themeMode.name
+                prefs[Keys.CORS_PROXY_URL] = effectiveState.corsProxyUrl
+                prefs[Keys.ENABLE_CORS_NATIVE] = effectiveState.enableCorsProxyOnNative
+                prefs[Keys.CONNECT_TIMEOUT] = effectiveState.connectTimeoutSeconds
+                prefs[Keys.SOCKET_TIMEOUT] = effectiveState.socketTimeoutSeconds
+                prefs[Keys.ANALYTICS_ENABLED] = effectiveState.analyticsEnabled
+                prefs[Keys.ANALYTICS_SERVER_URL] = effectiveState.analyticsServerUrl
+                prefs[Keys.DOWNLOAD_TREE_URI] = effectiveState.downloadTreeUri
+                prefs[Keys.DOWNLOAD_DIR_LABEL] = effectiveState.downloadDirectoryLabel
+                prefs[Keys.MAX_CONCURRENT] = effectiveState.maxConcurrentDownloads
+                prefs[Keys.PREFERRED_FORMAT] = effectiveState.preferredFormat.name
+                prefs[Keys.PREFERRED_BITRATE] = effectiveState.preferredBitrateKbps
+                prefs[Keys.FILE_ORGANIZATION_MODE] = effectiveState.fileOrganizationMode.name
+                prefs[Keys.NAMING_TEMPLATE] = effectiveState.fileNamingTemplate
+                prefs[Keys.DUPLICATE_POLICY] = effectiveState.duplicatePolicy.name
+                prefs[Keys.AUTO_EXPORT_M3U8] = effectiveState.autoExportM3u8
+                prefs[Keys.AUTO_FETCH_LYRICS] = effectiveState.autoFetchLyrics
+                prefs[Keys.AUTO_RETRY_COUNT] = effectiveState.autoRetryCount
+                prefs[Keys.PLAYBACK_SPEED] = effectiveState.playbackSpeed
+                prefs[Keys.SKIP_SILENCE] = effectiveState.skipSilenceEnabled
+                prefs[Keys.WIFI_ONLY_DOWNLOADS] = effectiveState.wifiOnlyDownloads
+                prefs[Keys.SYNC_WIFI_ONLY] = effectiveState.syncWifiOnly
+                prefs[Keys.SYNC_REQUIRE_CHARGING] = effectiveState.syncRequireCharging
+                prefs[Keys.THEME_MODE] = effectiveState.themeMode.name
             }
         }
     }
@@ -230,6 +267,8 @@ class SettingsRepository(
                     ?: AudioFormatOption.NATIVE_PASSTHROUGH,
                 preferredBitrateKbps = payload.preferredBitrateKbps.takeIf { it in setOf(128, 192, 256, 320) }
                     ?: AppDefaults.PREFERRED_AUDIO_BITRATE,
+                fileOrganizationMode = FileOrganizationMode.entries.firstOrNull { it.name == payload.fileOrganizationMode }
+                    ?: AppDefaults.FILE_ORGANIZATION_MODE,
                 fileNamingTemplate = payload.fileNamingTemplate.ifBlank { AppDefaults.FILE_NAMING_TEMPLATE },
                 duplicatePolicy = DuplicatePolicy.entries.firstOrNull { it.name == payload.duplicatePolicy }
                     ?: DuplicatePolicy.SKIP,

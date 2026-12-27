@@ -24,6 +24,9 @@ interface HistoryDao {
     @Query("UPDATE history_records SET folderUri = :folderUri WHERE link = :link")
     suspend fun updateFolderUri(link: String, folderUri: String)
 
+    @Query("UPDATE history_records SET folderUri = :folderUri WHERE link = :link OR (title = :title AND platform = :platform)")
+    suspend fun updateFolderUriForItemOrPlaylist(link: String, title: String, platform: String, folderUri: String)
+
     @Query("DELETE FROM history_records WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -127,11 +130,17 @@ interface LocalAudioDao {
     @Query("SELECT * FROM local_audio_items ORDER BY addedAt DESC")
     fun observeAll(): Flow<List<LocalAudioItemEntity>>
 
+    @Query("SELECT * FROM local_audio_items ORDER BY addedAt DESC")
+    suspend fun getAllSnapshot(): List<LocalAudioItemEntity>
+
     @Query("SELECT * FROM local_audio_items WHERE trackId = :trackId LIMIT 1")
     suspend fun getByTrackId(trackId: String): LocalAudioItemEntity?
 
     @Query("SELECT EXISTS(SELECT 1 FROM local_audio_items WHERE LOWER(title) = LOWER(:title) AND LOWER(artist) = LOWER(:artist))")
     suspend fun existsByTitleArtist(title: String, artist: String): Boolean
+
+    @Query("UPDATE local_audio_items SET contentUri = :contentUri, lyricsUri = :lyricsUri, folderUri = :folderUri WHERE id = :id")
+    suspend fun updateLocation(id: Long, contentUri: String, lyricsUri: String, folderUri: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: LocalAudioItemEntity)

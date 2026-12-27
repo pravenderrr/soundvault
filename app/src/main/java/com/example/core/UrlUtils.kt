@@ -15,10 +15,34 @@ object UrlUtils {
     fun isSafeHttpsUrl(raw: String): Boolean {
         val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
-        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        val rawHost = uri.host?.lowercase(Locale.ROOT) ?: return false
+        val host = rawHost.trim('[', ']')
         if (scheme != "https") return false
-        if (host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "169.254.169.254") {
+        if (host.isBlank() ||
+            host == "localhost" ||
+            host.endsWith(".localhost") ||
+            host == "127.0.0.1" ||
+            host == "0.0.0.0" ||
+            host == "::1" ||
+            host == "0:0:0:0:0:0:0:1" ||
+            host == "169.254.169.254" ||
+            host.startsWith("fc") ||
+            host.startsWith("fd") ||
+            host.startsWith("fe80:")
+        ) {
             return false
+        }
+        val ipv4Parts = host.split('.')
+        if (ipv4Parts.size == 4 && ipv4Parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = ipv4Parts[0].toInt()
+            val b = ipv4Parts[1].toInt()
+            val isPrivate = a == 10 ||
+                a == 127 ||
+                a == 0 ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168)
+            if (isPrivate) return false
         }
         return true
     }
@@ -63,10 +87,12 @@ object UrlUtils {
         album: String,
         title: String,
         trackNumber: Int,
-        year: String = ""
+        year: String = "",
+        playlist: String = ""
     ): Pair<List<String>, String> {
         val formattedTrackNum = if (trackNumber > 0) String.format(Locale.ROOT, "%02d", trackNumber) else "00"
         val resolved = template
+            .replace("{playlist}", sanitizeSegment(playlist, "Singles"))
             .replace("{artist}", sanitizeSegment(artist, "Unknown Artist"))
             .replace("{album}", sanitizeSegment(album, "Singles"))
             .replace("{title}", sanitizeSegment(title, "Untitled"))
@@ -86,9 +112,60 @@ object UrlUtils {
         }
     }
 
-    fun previewTemplate(template: String): String {
-        val (dirs, file) = resolveTemplateSegments(
-            template = template,
+    /**
+     * Resolves folder segments + base filename according to the active [FileOrganizationMode].
+     */
+    fun resolveOrganizedPath(
+        mode: FileOrganizationMode,
+        customTemplate: String,
+        playlistName: String,
+        isAlbumTrack: Boolean,
+        artist: String,
+        album: String,
+        title: String,
+        trackNumber: Int,
+        year: String = ""
+    ): Pair<List<String>, String> {
+        val safeArtist = sanitizeSegment(artist, "Unknown Artist")
+        val safeAlbum = sanitizeSegment(album, "Singles")
+        val safeTitle = sanitizeSegment(title, "Untitled")
+        val safePlaylist = sanitizeSegment(playlistName, "Playlist")
+        val trackPrefix = if (trackNumber > 0) "${String.format(Locale.ROOT, "%02d", trackNumber)} - " else ""
+        val singleFileName = sanitizeSegment("$safeArtist - $safeTitle", safeTitle)
+        val albumFileName = sanitizeSegment("$trackPrefix$safeTitle", safeTitle)
+
+        return when (mode) {
+            FileOrganizationMode.PLAYLIST_OR_SINGLE -> when {
+                playlistName.isNotBlank() -> listOf("Playlists", safePlaylist) to albumFileName
+                isAlbumTrack && album.isNotBlank() && !album.equals("Singles", ignoreCase = true) ->
+                    listOf("Albums", safeAlbum) to albumFileName
+                else -> listOf("Singles") to singleFileName
+            }
+            FileOrganizationMode.SINGLE_FLAT -> emptyList<String>() to singleFileName
+            FileOrganizationMode.ARTIST_ALBUM -> listOf(safeArtist, safeAlbum) to albumFileName
+            FileOrganizationMode.CUSTOM_TEMPLATE -> resolveTemplateSegments(
+                template = customTemplate,
+                artist = artist,
+                album = album,
+                title = title,
+                trackNumber = trackNumber,
+                year = year,
+                playlist = playlistName
+            )
+        }
+    }
+
+    fun previewTemplate(
+        template: String,
+        mode: FileOrganizationMode = FileOrganizationMode.CUSTOM_TEMPLATE,
+        playlistName: String = "Roadtrip Mix",
+        isAlbumTrack: Boolean = false
+    ): String {
+        val (dirs, file) = resolveOrganizedPath(
+            mode = mode,
+            customTemplate = template,
+            playlistName = playlistName,
+            isAlbumTrack = isAlbumTrack,
             artist = "The Midnight",
             album = "Endless Summer",
             title = "Sunset",

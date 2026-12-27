@@ -1,6 +1,7 @@
 package com.example.network
 
 import com.example.core.AppDefaults
+import com.example.core.ArtworkUrlUpgrader
 import com.example.core.ErrorCategory
 import com.example.core.FuzzyMatcher
 import com.example.core.ProviderType
@@ -143,8 +144,9 @@ class YouTubeMusicProvider(
 
             val title = oembed?.optString("title").orEmpty().ifBlank { "YouTube Track" }
             val author = oembed?.optString("author_name").orEmpty().ifBlank { "YouTube Music" }
-            val thumb = oembed?.optString("thumbnail_url").orEmpty()
-                .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+            val oembedThumb = oembed?.optString("thumbnail_url").orEmpty()
+            val thumb = ArtworkUrlUpgrader.resolveBestYouTubeThumbnail(videoId, httpClientProvider)
+                .ifBlank { ArtworkUrlUpgrader.upgrade(oembedThumb) }
 
             val track = ResolvedTrack(
                 trackId = "yt:$videoId",
@@ -184,7 +186,7 @@ class YouTubeMusicProvider(
                 val raw = httpClientProvider.executeString(req, allowRetry = false)
                 val obj = JSONObject(raw)
                 val title = obj.optString("name", "YouTube Playlist")
-                val cover = obj.optString("thumbnailUrl")
+                val cover = ArtworkUrlUpgrader.upgrade(obj.optString("thumbnailUrl"))
                 val items = obj.optJSONArray("relatedStreams") ?: JSONArray()
                 val tracks = buildList {
                     for (i in 0 until items.length()) {
@@ -194,6 +196,9 @@ class YouTubeMusicProvider(
                         val itemTitle = s.optString("title").ifBlank { continue }
                         val artist = s.optString("uploaderName").ifBlank { "YouTube" }
                         val dur = s.optInt("duration", 0).coerceAtLeast(0)
+                        val rawThumb = s.optString("thumbnail")
+                        // Avoid sequential blocking HEAD probes on large playlists; use cached/upgraded URL immediately
+                        val bestThumb = ArtworkUrlUpgrader.upgrade(rawThumb).ifBlank { cover }
                         add(
                             ResolvedTrack(
                                 trackId = "yt:$vid",
@@ -204,7 +209,7 @@ class YouTubeMusicProvider(
                                 durationSec = dur,
                                 platform = ProviderType.YOUTUBE_MUSIC,
                                 sourceUrl = "https://music.youtube.com/watch?v=$vid",
-                                coverUrl = s.optString("thumbnail").ifBlank { cover },
+                                coverUrl = bestThumb,
                                 streamFormat = "opus",
                                 streamBitrateKbps = 128,
                                 streamProvider = ProviderType.YOUTUBE_MUSIC.displayName,
@@ -218,7 +223,7 @@ class YouTubeMusicProvider(
                     title = title,
                     subtitle = "${tracks.size} tracks",
                     platform = ProviderType.YOUTUBE_MUSIC,
-                    coverUrl = cover,
+                    coverUrl = cover.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
                     tracks = tracks,
                     isPlaylist = true
                 )
@@ -249,8 +254,13 @@ class YouTubeMusicProvider(
                 val title = snippet.optString("title").trim()
                 if (title.isBlank()) continue
                 val channel = snippet.optString("channelTitle").ifBlank { "YouTube Music" }
-                val thumb = snippet.optJSONObject("thumbnails")?.optJSONObject("high")?.optString("url")
-                    .orEmpty().ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+                val thumbsObj = snippet.optJSONObject("thumbnails")
+                val pickedThumb = listOf("maxres", "standard", "high", "medium", "default")
+                    .mapNotNull { key -> thumbsObj?.optJSONObject(key)?.optString("url")?.takeIf { it.isNotBlank() && it != "null" } }
+                    .firstOrNull()
+                    .orEmpty()
+                val thumb = ArtworkUrlUpgrader.upgrade(pickedThumb)
+                    .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
                 add(
                     ResolvedTrack(
                         trackId = "yt:$vid",
@@ -338,11 +348,22 @@ class YouTubeMusicProvider(
             ?.optJSONObject("musicThumbnailRenderer")
             ?.optJSONObject("thumbnail")
             ?.optJSONArray("thumbnails")
-        val cover = if (thumbs != null && thumbs.length() > 0) {
-            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
-        } else {
-            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        var bestThumbUrl = ""
+        var bestArea = -1
+        if (thumbs != null) {
+            for (i in 0 until thumbs.length()) {
+                val tObj = thumbs.optJSONObject(i) ?: continue
+                val u = tObj.optString("url").trim()
+                if (u.isEmpty() || u.equals("null", ignoreCase = true)) continue
+                val area = tObj.optInt("width", 0) * tObj.optInt("height", 0)
+                if (area >= bestArea) {
+                    bestArea = area
+                    bestThumbUrl = u
+                }
+            }
         }
+        val cover = ArtworkUrlUpgrader.upgrade(bestThumbUrl)
+            .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
 
         return ResolvedTrack(
             trackId = "yt:$videoId",

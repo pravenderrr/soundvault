@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -79,17 +80,22 @@ fun QueueScreen(
     onPlayCompleted: (QueueTrackEntity) -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenMatchPickerForQueue: (QueueTrackEntity) -> Unit,
     onCheckNow: () -> Unit,
     onNavigateSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedErrorFilter by remember { mutableStateOf<ErrorCategory?>(null) }
 
-    val activeCount = queue.count {
-        val st = progressMap[it.trackId]?.status ?: it.status
-        st == QueueStatus.DOWNLOADING || st == QueueStatus.RESOLVING || st == QueueStatus.TAGGING
+    val activeCount = remember(queue, progressMap) {
+        queue.count {
+            val st = progressMap[it.trackId]?.status ?: it.status
+            st == QueueStatus.DOWNLOADING || st == QueueStatus.RESOLVING || st == QueueStatus.TAGGING
+        }
     }
-    val queuedCount = queue.count { (progressMap[it.trackId]?.status ?: it.status) == QueueStatus.QUEUED }
+    val queuedCount = remember(queue, progressMap) {
+        queue.count { (progressMap[it.trackId]?.status ?: it.status) == QueueStatus.QUEUED }
+    }
     val failedTracks = remember(queue, progressMap) {
         queue.filter { (progressMap[it.trackId]?.status ?: it.status) == QueueStatus.FAILED }
     }
@@ -99,22 +105,21 @@ fun QueueScreen(
             ErrorCategory.entries.firstOrNull { it.name == tr.errorCategory } ?: ErrorCategory.UNKNOWN
         }.eachCount()
     }
+    val effectiveErrorFilter = selectedErrorFilter?.takeIf { it in groupedErrors }
     val hasCredentialError = groupedErrors.containsKey(ErrorCategory.MISSING_CREDENTIALS)
-    val completedCount = queue.count {
-        val st = progressMap[it.trackId]?.status ?: it.status
-        st == QueueStatus.COMPLETED || st == QueueStatus.SKIPPED
+    val completedCount = remember(queue, progressMap) {
+        queue.count {
+            val st = progressMap[it.trackId]?.status ?: it.status
+            st == QueueStatus.COMPLETED || st == QueueStatus.SKIPPED
+        }
     }
-    val visibleQueue = remember(queue, progressMap, selectedErrorFilter) {
-        val filter = selectedErrorFilter
-        if (filter == null) queue
+    val visibleQueue = remember(queue, progressMap, effectiveErrorFilter) {
+        if (effectiveErrorFilter == null) queue
         else queue.filter { tr ->
             val st = progressMap[tr.trackId]?.status ?: tr.status
             val cat = ErrorCategory.entries.firstOrNull { it.name == tr.errorCategory } ?: ErrorCategory.UNKNOWN
-            st == QueueStatus.FAILED && cat == filter
+            st == QueueStatus.FAILED && cat == effectiveErrorFilter
         }
-    }
-    if (selectedErrorFilter != null && !groupedErrors.containsKey(selectedErrorFilter)) {
-        selectedErrorFilter = null
     }
 
     LazyColumn(
@@ -234,7 +239,7 @@ fun QueueScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         items(groupedErrors.entries.toList(), key = { it.key.name }) { (category, count) ->
-                            val isSelected = selectedErrorFilter == category
+                            val isSelected = effectiveErrorFilter == category
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
@@ -296,15 +301,16 @@ fun QueueScreen(
                     status = effectiveStatus,
                     progress = effectiveProgress,
                     speedBytesPerSec = speed,
-                    canMoveUp = selectedErrorFilter == null && index > 0,
-                    canMoveDown = selectedErrorFilter == null && index < visibleQueue.lastIndex,
+                    canMoveUp = effectiveErrorFilter == null && index > 0,
+                    canMoveDown = effectiveErrorFilter == null && index < visibleQueue.lastIndex,
                     onPause = { onPauseTrack(track.trackId) },
                     onResume = { onResumeTrack(track.trackId) },
                     onCancel = { onCancelTrack(track.trackId) },
                     onMoveUp = { onMoveUp(track) },
                     onMoveDown = { onMoveDown(track) },
                     onPlay = { onPlayCompleted(track) },
-                    onOpenFolder = { onOpenFolder(track.outputUri) }
+                    onOpenFolder = { onOpenFolder(track.outputUri) },
+                    onSwapSource = { onOpenMatchPickerForQueue(track) }
                 )
             }
         }
@@ -325,7 +331,8 @@ private fun QueueTrackCard(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onPlay: () -> Unit,
-    onOpenFolder: () -> Unit
+    onOpenFolder: () -> Unit,
+    onSwapSource: () -> Unit
 ) {
     val extras = LocalExtraColors.current
     val statusColor = when (status) {
@@ -441,6 +448,13 @@ private fun QueueTrackCard(
                         }
                     }
                     QueueStatus.FAILED -> {
+                        IconButton(onClick = onSwapSource, modifier = Modifier.testTag("queue_swap_${track.trackId}")) {
+                            Icon(
+                                Icons.Outlined.SwapHoriz,
+                                contentDescription = "Swap stream source",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = onResume, modifier = Modifier.testTag("queue_retry_${track.trackId}")) {
                             Icon(
                                 Icons.Outlined.Refresh,

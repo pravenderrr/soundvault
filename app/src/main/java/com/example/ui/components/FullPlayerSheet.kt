@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -47,8 +48,11 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,12 +69,14 @@ import com.example.core.UrlUtils
 import com.example.data.db.LocalAudioItemEntity
 import com.example.player.PlaybackState
 import com.example.player.SleepTimerOption
+import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullPlayerSheet(
     state: PlaybackState,
+    positionMs: Long,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -86,11 +92,20 @@ fun FullPlayerSheet(
     val track = state.currentTrack ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember { mutableIntStateOf(0) }
+    var isDraggingSlider by remember { mutableStateOf(false) }
+    var dragRatio by remember { mutableFloatStateOf(0f) }
 
     val durationMs = state.durationMs.coerceAtLeast(1L)
-    val posRatio = (state.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val livePosRatio = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val displayedRatio = if (isDraggingSlider) dragRatio else livePosRatio
+    val displayedPositionMs = if (isDraggingSlider) (dragRatio * durationMs).toLong() else positionMs
 
     val hasChapters = state.chapters.isNotEmpty()
+    LaunchedEffect(hasChapters) {
+        if (!hasChapters && activeTab == 3) {
+            activeTab = 0
+        }
+    }
     val safeActiveTab = if (!hasChapters && activeTab == 3) 0 else activeTab
 
     ModalBottomSheet(
@@ -179,8 +194,15 @@ fun FullPlayerSheet(
 
                     Spacer(Modifier.height(18.dp))
                     Slider(
-                        value = posRatio,
-                        onValueChange = { ratio -> onSeekTo((ratio * durationMs).toLong()) },
+                        value = displayedRatio,
+                        onValueChange = { ratio ->
+                            isDraggingSlider = true
+                            dragRatio = ratio
+                        },
+                        onValueChangeFinished = {
+                            onSeekTo((dragRatio * durationMs).toLong())
+                            isDraggingSlider = false
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("player_seek_slider")
@@ -190,7 +212,7 @@ fun FullPlayerSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = UrlUtils.formatDuration((state.positionMs / 1000L).toInt()),
+                            text = UrlUtils.formatDuration((displayedPositionMs / 1000L).toInt()),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -272,7 +294,7 @@ fun FullPlayerSheet(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Speed (${String.format("%.2g×", state.playbackSpeed)})",
+                                text = "Speed (${String.format(Locale.ROOT, "%.2f", state.playbackSpeed).trimEnd('0').trimEnd('.')}×)",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
@@ -292,9 +314,9 @@ fun FullPlayerSheet(
                     }
                     Spacer(Modifier.height(4.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppDefaults.PLAYBACK_SPEED_OPTIONS) { speed ->
+                        items(AppDefaults.PLAYBACK_SPEED_OPTIONS, key = { it }) { speed ->
                             val selected = abs(state.playbackSpeed - speed) < 0.01f
-                            val label = if (speed == 1.0f) "1×" else "${String.format("%.2f", speed).trimEnd('0').trimEnd('.')}×"
+                            val label = if (speed == 1.0f) "1×" else "${String.format(Locale.ROOT, "%.2f", speed).trimEnd('0').trimEnd('.')}×"
                             FilterChip(
                                 selected = selected,
                                 onClick = { onSetPlaybackSpeed(speed) },
@@ -336,7 +358,13 @@ fun FullPlayerSheet(
                 }
 
                 1 -> {
-                    val activeIndex = state.lyrics.indexOfLast { it.timeMs <= state.positionMs }
+                    val activeIndex = state.lyrics.indexOfLast { it.timeMs <= positionMs }
+                    val lyricsListState = rememberLazyListState()
+                    LaunchedEffect(activeIndex) {
+                        if (activeIndex >= 0 && activeIndex < state.lyrics.size) {
+                            lyricsListState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+                        }
+                    }
                     if (state.lyrics.isEmpty()) {
                         EmptyStudioState(
                             icon = Icons.Rounded.Lyrics,
@@ -345,6 +373,7 @@ fun FullPlayerSheet(
                         )
                     } else {
                         LazyColumn(
+                            state = lyricsListState,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -424,8 +453,15 @@ fun FullPlayerSheet(
                 }
 
                 3 -> {
-                    val activeChapterIdx = state.chapters.indexOfLast { it.startMs <= state.positionMs }
+                    val activeChapterIdx = state.chapters.indexOfLast { it.startMs <= positionMs }
+                    val chaptersListState = rememberLazyListState()
+                    LaunchedEffect(activeChapterIdx) {
+                        if (activeChapterIdx >= 0 && activeChapterIdx < state.chapters.size) {
+                            chaptersListState.animateScrollToItem((activeChapterIdx - 1).coerceAtLeast(0))
+                        }
+                    }
                     LazyColumn(
+                        state = chaptersListState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
