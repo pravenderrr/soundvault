@@ -38,6 +38,17 @@ This executes:
 
 ## 5. Build Debug APK
 
+Because `debug.keystore` is git-ignored, generate one once on a fresh clone:
+
+```bash
+keytool -genkeypair -keystore debug.keystore -storetype JKS \
+  -storepass android -alias androiddebugkey -keypass android \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Android Debug,O=Android,C=US"
+```
+
+Then assemble the debug APK:
+
 ```bash
 ./gradlew :app:assembleDebug
 ```

@@ -97,5 +97,9 @@ Optional provider credentials can be configured dynamically inside **Settings** 
 - **SAF folder permission lost after reboot:** Open **Settings → Storage & File Organizer**. The SAF health badge detects revoked permissions and lets you re-pick a folder or tap **Reset to App Storage**.
 - **Low-resolution album art from older history items:** New searches and downloads automatically run through `ArtworkUrlUpgrader` to prefer high-res HTTPS covers.
 - **Release signing errors:** `signingConfigs.release` reads `KEYSTORE_PATH`, `STORE_PASSWORD`, and `KEY_PASSWORD` from environment variables. Use `:app:minifyReleaseWithR8` to verify R8 rules without a release keystore.
+- **`debug.keystore not found` on a fresh clone:** `debug.keystore` is git-ignored. Generate a local debug keystore once before running `:app:assembleDebug`:
+  ```bash
+  keytool -genkeypair -keystore debug.keystore -storetype JKS -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+  ```
 
 For a clean machine setup guide, see [REBUILD_FROM_SCRATCH.md](REBUILD_FROM_SCRATCH.md).
